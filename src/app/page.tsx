@@ -31,7 +31,7 @@ export default function Home() {
 
       try {
         const response = await fetch(
-          "http://127.0.0.1:8000/generate-profile",
+          "https://dsa-ai-backend-u83q.onrender.com/generate-profile",
           {
             method: "POST",
             headers: {
