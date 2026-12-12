@@ -1,278 +1,114 @@
 "use client";
 
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import QuestionCard from "./components/QuestionCard";
+import { Loading } from "./components/NavBar";
 import { assessmentQuestions } from "./data/assessmentQuestions";
+import { api } from "./lib/api";
+import { generateProfile } from "./lib/generateProfile";
+import { actions, normalizeProfile, useAppState, useHydrated } from "./lib/store";
 
 export default function Home() {
-  const [started, setStarted] = useState(false);
+  const router = useRouter();
+  const hydrated = useHydrated();
+  const { profile } = useAppState();
+
+  const [stage, setStage] = useState<"landing" | "quiz" | "loading">("landing");
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [selectedOption, setSelectedOption] = useState("");
   const [answers, setAnswers] = useState<Record<number, string>>({});
-  const [isCompleted, setIsCompleted] = useState(false);
-  const [profile, setProfile] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
 
-  const [lessonStarted, setLessonStarted] = useState(false);
-  const [lesson, setLesson] = useState("");
+  const question = assessmentQuestions[currentQuestion];
+  const isLast = currentQuestion === assessmentQuestions.length - 1;
 
   const handleNext = async () => {
     if (!selectedOption) return;
+    const updated = { ...answers, [question.id]: selectedOption };
+    setAnswers(updated);
 
-    const updatedAnswers = {
-      ...answers,
-      [currentQuestion + 1]: selectedOption,
-    };
-
-    setAnswers(updatedAnswers);
-
-    if (currentQuestion === assessmentQuestions.length - 1) {
-      setLoading(true);
-
-      try {
-        const response = await fetch(
-          "https://dsa-ai-backend-u83q.onrender.com/generate-profile",
-          {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              answers: updatedAnswers,
-            }),
-          }
-        );
-
-        const data = await response.json();
-
-        setProfile(data);
-        setIsCompleted(true);
-      } catch (error) {
-        console.error(error);
-        alert("Failed to generate profile.");
-      }
-
-      setLoading(false);
+    if (!isLast) {
+      setCurrentQuestion(currentQuestion + 1);
+      setSelectedOption(updated[assessmentQuestions[currentQuestion + 1].id] ?? "");
       return;
     }
 
-    setCurrentQuestion(currentQuestion + 1);
-    setSelectedOption("");
+    setStage("loading");
+    // Send the full question text so the AI knows what each answer means.
+    const payload = Object.fromEntries(assessmentQuestions.map((q) => [q.question, updated[q.id]]));
+    let result;
+    try {
+      result = await api.profile(payload);
+    } catch (error) {
+      console.error(error);
+      result = generateProfile(updated);
+    }
+    actions.setProfile(normalizeProfile(result));
+    router.push("/dashboard");
   };
 
-  const startLearning = () => {
-    setLesson(`
-# Arrays
-
-## What is an Array?
-
-Imagine a row of lockers in a school.
-
-Locker 0 → 10
-Locker 1 → 20
-Locker 2 → 30
-Locker 3 → 40
-
-An array stores multiple values in contiguous memory locations.
-
------------------------------------------------------
-
-## Why do we need Arrays?
-
-Without arrays:
-
-marks1 = 90
-marks2 = 85
-marks3 = 76
-marks4 = 91
-
-With arrays:
-
-marks = [90,85,76,91]
-
-Cleaner.
-Faster.
-Easier to manage.
-
------------------------------------------------------
-
-## Real Life Example
-
-Think of a train coach.
-
-Seat 0
-Seat 1
-Seat 2
-Seat 3
-Seat 4
-
-You can directly jump to seat number 3.
-
-Arrays work exactly the same way.
-
------------------------------------------------------
-
-## Time Complexity
-
-Access by Index      -> O(1)
-Search               -> O(n)
-Insert at End        -> O(1)
-Insert in Middle     -> O(n)
-Delete               -> O(n)
-
------------------------------------------------------
-
-## First Problem
-
-Array:
-
-[1,2,3,4,5]
-
-Find the sum of all elements.
-
-Expected Answer:
-
-15
-`);
-
-    setLessonStarted(true);
+  const handleBack = () => {
+    if (currentQuestion === 0) return setStage("landing");
+    const prev = currentQuestion - 1;
+    setCurrentQuestion(prev);
+    setSelectedOption(answers[assessmentQuestions[prev].id] ?? "");
   };
 
-  if (loading) {
+  if (stage === "loading") {
     return (
-      <main className="min-h-screen bg-black text-white flex items-center justify-center">
-        <div className="text-center">
-          <h1 className="text-5xl font-bold mb-4">
-            Generating AI Learning Profile...
-          </h1>
-
-          <p className="text-gray-400 text-xl">
-            Analyzing learning behavior...
-          </p>
-        </div>
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <Loading title="Madhav is analysing how you learn…" subtitle="Building your personalised roadmap" />
       </main>
     );
   }
 
-  if (lessonStarted) {
+  if (stage === "landing") {
     return (
-      <main className="min-h-screen bg-black text-white p-10">
-        <div className="max-w-5xl mx-auto bg-zinc-900 p-10 rounded-xl">
-          <h1 className="text-5xl font-bold mb-10 text-center">
-            Madhav AI Tutor
-          </h1>
-
-          <pre className="whitespace-pre-wrap text-xl leading-10">
-            {lesson}
-          </pre>
-        </div>
-      </main>
-    );
-  }
-
-  if (!started) {
-    return (
-      <main className="min-h-screen bg-black text-white flex flex-col items-center justify-center p-6">
-        <h1 className="text-7xl font-bold mb-6">
-          DSA AI Coach
-        </h1>
-
-        <p className="text-xl text-gray-400 text-center max-w-2xl mb-8">
-          Understand how you learn before learning DSA.
+      <main className="flex min-h-screen flex-col items-center justify-center bg-[radial-gradient(ellipse_at_top,rgba(251,191,36,0.12),transparent_60%)] p-6">
+        <span className="mb-6 rounded-full border border-amber-400/30 bg-amber-400/10 px-4 py-1 text-sm text-amber-300">
+          Your personal DSA mentor
+        </span>
+        <h1 className="mb-6 text-center text-5xl font-bold sm:text-7xl">DSA AI Coach</h1>
+        <p className="mb-10 max-w-2xl text-center text-xl text-zinc-400">
+          Madhav first learns <em>how you learn</em>, then teaches every topic and every problem visually, in your
+          language and at your pace.
         </p>
 
-        <div className="text-gray-300 mb-10 space-y-2 text-center">
-          <p>✓ Personalized roadmap</p>
-          <p>✓ Learning pattern analysis</p>
-          <p>✓ AI Powered Mentoring</p>
+        <div className="mb-10 grid max-w-3xl gap-3 sm:grid-cols-2">
+          {[
+            ["🧭", "Personalised roadmap", "Built from your goals, level and learning style"],
+            ["🎬", "Animated dry runs", "Watch arrays, trees and graphs change step by step"],
+            ["💬", "Ask Madhav anything", "A mentor who knows your profile and your lesson"],
+            ["🧑‍💻", "Practice with code review", "Hints instead of spoilers, honest feedback on your code"],
+          ].map(([icon, title, text]) => (
+            <div key={title} className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
+              <p className="font-semibold">
+                {icon} {title}
+              </p>
+              <p className="text-sm text-zinc-400">{text}</p>
+            </div>
+          ))}
         </div>
 
-        <button
-          onClick={() => setStarted(true)}
-          className="px-8 py-4 bg-white text-black rounded-xl font-bold text-lg hover:bg-gray-300 transition"
-        >
-          Start Assessment
-        </button>
-      </main>
-    );
-  }
-
-  if (isCompleted && profile) {
-    return (
-      <main className="min-h-screen bg-black text-white flex flex-col items-center justify-center gap-6 p-6">
-        <h1 className="text-5xl font-bold text-center">
-          AI Learning Profile Generated
-        </h1>
-
-        <div className="bg-zinc-900 p-8 rounded-xl w-full max-w-4xl space-y-8">
-          <div>
-            <h2 className="text-2xl font-bold mb-3 text-green-400">
-              Learner Type
-            </h2>
-            <p className="text-gray-300 leading-8">
-              {profile.learnerType}
-            </p>
-          </div>
-
-          <div>
-            <h2 className="text-2xl font-bold mb-3 text-blue-400">
-              Mentor Style
-            </h2>
-            <p className="text-gray-300 leading-8">
-              {profile.mentorStyle}
-            </p>
-          </div>
-
-          <div>
-            <h2 className="text-2xl font-bold mb-3 text-yellow-400">
-              Strength
-            </h2>
-            <p className="text-gray-300 leading-8">
-              {profile.strength}
-            </p>
-          </div>
-
-          <div>
-            <h2 className="text-2xl font-bold mb-3 text-red-400">
-              Weakness
-            </h2>
-            <p className="text-gray-300 leading-8">
-              {profile.weakness}
-            </p>
-          </div>
-
-          <div>
-            <h2 className="text-2xl font-bold mb-5 text-purple-400">
-              Personalized Roadmap
-            </h2>
-
-            <div className="space-y-4">
-              {profile.roadmap.map(
-                (item: string, index: number) => (
-                  <div
-                    key={index}
-                    className="bg-zinc-800 p-5 rounded-lg border border-zinc-700"
-                  >
-                    <div className="flex gap-3">
-                      <span className="font-bold text-green-400">
-                        Step {index + 1}
-                      </span>
-
-                      <p className="text-gray-300">
-                        {item}
-                      </p>
-                    </div>
-                  </div>
-                )
-              )}
-            </div>
-          </div>
-
+        <div className="flex flex-wrap justify-center gap-3">
+          {hydrated && profile && (
+            <Link
+              href="/dashboard"
+              className="rounded-xl bg-amber-400 px-8 py-4 text-lg font-bold text-black transition hover:bg-amber-300"
+            >
+              Continue learning →
+            </Link>
+          )}
           <button
-            onClick={startLearning}
-            className="mt-6 px-6 py-4 bg-white text-black rounded-lg font-semibold w-full text-xl hover:bg-gray-300 transition"
+            onClick={() => setStage("quiz")}
+            className={`rounded-xl px-8 py-4 text-lg font-bold transition ${
+              hydrated && profile
+                ? "border border-zinc-700 hover:bg-zinc-900"
+                : "bg-white text-black hover:bg-zinc-300"
+            }`}
           >
-            Start Learning
+            {hydrated && profile ? "Retake assessment" : "Start assessment"}
           </button>
         </div>
       </main>
@@ -280,48 +116,38 @@ Expected Answer:
   }
 
   return (
-    <main className="min-h-screen bg-black flex flex-col items-center justify-center p-6 gap-6">
+    <main className="flex min-h-screen flex-col items-center justify-center gap-6 p-6">
       <div className="w-full max-w-xl">
-        <div className="w-full bg-gray-700 rounded-full h-3">
+        <div className="h-3 w-full rounded-full bg-zinc-800">
           <div
-            className="bg-green-500 h-3 rounded-full transition-all"
-            style={{
-              width: `${
-                ((currentQuestion + 1) /
-                  assessmentQuestions.length) *
-                100
-              }%`,
-            }}
+            className="h-3 rounded-full bg-amber-400 transition-all"
+            style={{ width: `${((currentQuestion + 1) / assessmentQuestions.length) * 100}%` }}
           />
         </div>
-
-        <p className="text-white text-center mt-2">
-          Question {currentQuestion + 1} of{" "}
-          {assessmentQuestions.length}
+        <p className="mt-2 text-center text-zinc-300">
+          Question {currentQuestion + 1} of {assessmentQuestions.length}
         </p>
       </div>
 
       <QuestionCard
-        question={
-          assessmentQuestions[currentQuestion].question
-        }
-        options={
-          assessmentQuestions[currentQuestion].options
-        }
+        question={question.question}
+        options={question.options}
         selectedOption={selectedOption}
         onSelect={setSelectedOption}
       />
 
-      <button
-        onClick={handleNext}
-        disabled={!selectedOption}
-        className="px-6 py-3 bg-white text-black rounded-lg font-semibold disabled:opacity-50"
-      >
-        {currentQuestion ===
-        assessmentQuestions.length - 1
-          ? "Generate AI Profile"
-          : "Next"}
-      </button>
+      <div className="flex gap-3">
+        <button onClick={handleBack} className="rounded-lg border border-zinc-700 px-6 py-3 font-semibold hover:bg-zinc-900">
+          Back
+        </button>
+        <button
+          onClick={handleNext}
+          disabled={!selectedOption}
+          className="rounded-lg bg-white px-6 py-3 font-semibold text-black disabled:opacity-50"
+        >
+          {isLast ? "Generate my profile" : "Next"}
+        </button>
+      </div>
     </main>
   );
 }

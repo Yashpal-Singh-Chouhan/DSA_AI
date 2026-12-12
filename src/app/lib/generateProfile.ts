@@ -1,5 +1,6 @@
-import { LearningProfile } from "../types/LearningProfile";
+import type { LearningProfile } from "../types";
 
+/** Offline fallback used when the AI backend is unreachable. */
 export function generateProfile(
   answers: Record<number, string>
 ): LearningProfile {
@@ -78,11 +79,29 @@ export function generateProfile(
     ];
   }
 
+  const solved = answers[2] ?? "0-10";
+  const level: LearningProfile["level"] =
+    solved === "100-300" || solved === "300+"
+      ? "Advanced"
+      : solved === "50-100"
+        ? "Intermediate"
+        : "Beginner";
+
   return {
     learnerType,
     mentorStyle,
     strength,
     weakness,
-    roadmap,
+    language: answers[1] && answers[1] !== "Other" ? answers[1] : "Python",
+    goal: answers[3] ?? "Better Problem Solving",
+    level,
+    summary:
+      "I couldn't reach the AI right now, so this is a quick offline profile. Retake the assessment later for a fully personalised one.",
+    teachingTips: [
+      "Explain why before how",
+      "Use a visual dry run for every idea",
+      "Give hints before solutions",
+    ],
+    roadmap: roadmap.map((topic) => ({ topic, reason: "" })),
   };
 }
