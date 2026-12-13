@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import Chat from "../../components/Chat";
 import Markdown from "../../components/Markdown";
 import { ErrorBox, Loading } from "../../components/NavBar";
@@ -48,6 +48,11 @@ function Practice() {
   const [runProgress, setRunProgress] = useState(0);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+
+  useEffect(() => {
+    if (hydrated)
+      actions.setLast(topicHref("practice", topic), problem ? `Practice: ${problem.title} (${topic})` : `Practice: ${topic}`);
+  }, [hydrated, topic, problem]);
 
   const runLang = runnableLanguage(problem?.language);
   const tests = problem?.tests ?? [];

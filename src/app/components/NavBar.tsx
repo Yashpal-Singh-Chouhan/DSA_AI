@@ -2,15 +2,17 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { AccountButton } from "./AccountSync";
 
 const links = [
   { href: "/dashboard", label: "Dashboard" },
   { href: "/explore", label: "Visualize a problem" },
+  { href: "/account", label: "My journey" },
 ];
 
 export default function NavBar() {
   const path = usePathname();
-  if (path === "/") return null;
+  if (path === "/" || path === "/login" || path === "/signup") return null;
   return (
     <header className="sticky top-0 z-20 border-b border-zinc-800 bg-black/80 backdrop-blur">
       <nav className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">
@@ -20,16 +22,18 @@ export default function NavBar() {
           </span>
           DSA AI Coach
         </Link>
-        <div className="flex gap-1">
+        <div className="flex items-center gap-1">
           {links.map((l) => (
             <Link
               key={l.href}
               href={l.href}
-              className={`rounded-lg px-3 py-1.5 text-sm ${path === l.href ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"}`}
+              className={`rounded-lg px-3 py-1.5 text-sm ${l.href === "/dashboard" ? "" : "hidden md:inline-block"} ${path === l.href ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white"}`}
             >
               {l.label}
             </Link>
           ))}
+          <span className="mx-2 h-6 w-px bg-zinc-800" />
+          <AccountButton />
         </div>
       </nav>
     </header>

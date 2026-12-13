@@ -40,6 +40,11 @@ export default function LearnPage() {
     };
   }, [needsLesson, profile, topic, attempt]);
 
+  // Remember where the learner is, for "pick up where you left off".
+  useEffect(() => {
+    if (hydrated) actions.setLast(topicHref("learn", topic), `Lesson: ${topic}`);
+  }, [hydrated, topic]);
+
   const roadmap = profile?.roadmap ?? [];
   const idx = roadmap.findIndex((r) => r.topic === topic);
   const nextTopic = idx >= 0 ? roadmap[idx + 1]?.topic : undefined;

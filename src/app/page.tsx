@@ -1,21 +1,37 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
+import { AccountButton } from "./components/AccountSync";
 import QuestionCard from "./components/QuestionCard";
 import { Loading } from "./components/NavBar";
 import { assessmentQuestions } from "./data/assessmentQuestions";
 import { api } from "./lib/api";
 import { generateProfile } from "./lib/generateProfile";
+import { useAuth } from "./lib/auth";
 import { actions, normalizeProfile, useAppState, useHydrated } from "./lib/store";
 
 export default function Home() {
+  // The landing page is prerendered as-is; ?start=1 (retake / start over) opens the assessment.
+  return (
+    <Suspense fallback={<Landing start={false} />}>
+      <HomeWithParams />
+    </Suspense>
+  );
+}
+
+function HomeWithParams() {
+  return <Landing start={useSearchParams().get("start") === "1"} />;
+}
+
+function Landing({ start }: { start: boolean }) {
   const router = useRouter();
   const hydrated = useHydrated();
   const { profile } = useAppState();
+  const { session } = useAuth();
 
-  const [stage, setStage] = useState<"landing" | "quiz" | "loading">("landing");
+  const [stage, setStage] = useState<"landing" | "quiz" | "loading">(start ? "quiz" : "landing");
   const [currentQuestion, setCurrentQuestion] = useState(0);
   const [selectedOption, setSelectedOption] = useState("");
   const [answers, setAnswers] = useState<Record<number, string>>({});
@@ -65,7 +81,13 @@ export default function Home() {
 
   if (stage === "landing") {
     return (
-      <main className="flex min-h-screen flex-col items-center justify-center bg-[radial-gradient(ellipse_at_top,rgba(251,191,36,0.12),transparent_60%)] p-6">
+      <main className="relative flex min-h-screen flex-col items-center justify-center bg-[radial-gradient(ellipse_at_top,rgba(251,191,36,0.12),transparent_60%)] p-6">
+        <div className="absolute right-4 top-4">
+          <AccountButton />
+        </div>
+        {hydrated && session && (
+          <p className="mb-3 text-lg text-zinc-300">Welcome back, {session.user.name} 👋</p>
+        )}
         <span className="mb-6 rounded-full border border-amber-400/30 bg-amber-400/10 px-4 py-1 text-sm text-amber-300">
           Your personal DSA mentor
         </span>

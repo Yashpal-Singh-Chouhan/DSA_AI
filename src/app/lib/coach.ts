@@ -4,7 +4,18 @@
  * sent with every AI request so Madhav remembers the student.
  */
 import type { Difficulty } from "../types";
-import { getProgress, today, topicHref, type AppState, type TopicProgress } from "./store";
+import { getProgress, isPaused, today, topicHref, type AppState, type TopicProgress } from "./store";
+
+type Pause = AppState["pauses"][number];
+
+/** Milliseconds of [from, to] that fell inside a paused period. */
+export function pausedMs(pauses: Pause[], from: number, to: number): number {
+  return pauses.reduce((sum, p) => {
+    const start = Math.max(from, p.from);
+    const end = Math.min(to, p.to ?? to);
+    return sum + Math.max(0, end - start);
+  }, 0);
+}
 
 const DAY = 86_400_000;
 const POINTS: Record<Difficulty, number> = { Easy: 12, Medium: 20, Hard: 30 };
@@ -39,11 +50,12 @@ export function revisionInterval(m: number): number {
   return m < 20 ? 1 : Math.round(2 ** (m / 20));
 }
 
-export function overdueDays(p: TopicProgress, now = Date.now()): number {
+export function overdueDays(p: TopicProgress, now = Date.now(), pauses: Pause[] = []): number {
   const touched = p.lessonDone || (p.attempts?.length ?? 0) > 0;
   const last = lastPracticed(p);
   if (!touched || !last) return 0;
-  const elapsed = (now - last) / DAY;
+  // Time spent paused doesn't count: a holiday shouldn't make everything overdue.
+  const elapsed = (now - last - pausedMs(pauses, last, now)) / DAY;
   return Math.max(0, elapsed - revisionInterval(mastery(p)));
 }
 
@@ -62,13 +74,18 @@ export function recommendedDifficulty(p: TopicProgress, level: string = "Beginne
   return ORDER[cur];
 }
 
-export function streak(days: string[]): number {
+export function streak(days: string[], pauses: Pause[] = []): number {
   const set = new Set(days);
+  const paused = (d: Date) => {
+    const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    return pausedMs(pauses, start, start + DAY) > 0;
+  };
   const d = new Date();
   if (!set.has(today(d))) d.setDate(d.getDate() - 1); // today not done yet: streak still alive from yesterday
   let n = 0;
-  while (set.has(today(d))) {
-    n++;
+  for (let guard = 0; guard < 800; guard++) {
+    if (set.has(today(d))) n++;
+    else if (!paused(d)) break; // paused days bridge the streak without counting
     d.setDate(d.getDate() - 1);
   }
   return n;
@@ -100,7 +117,8 @@ export function learnerSnapshot(s: AppState, currentTopic?: string) {
     .slice(0, 12);
 
   const snapshot: Record<string, unknown> = {
-    streakDays: streak(s.activityDays),
+    streakDays: streak(s.activityDays, s.pauses),
+    paused: isPaused(s) || undefined,
     totalSolved: Object.values(s.progress).reduce((n, p) => n + (p.problemsSolved?.length ?? 0), 0),
     topics,
     strongTopics: topics.filter((t) => t.mastery >= 70).map((t) => t.topic),
@@ -134,7 +152,7 @@ export type PlanItem = {
 /** Up to 4 concrete tasks for today, most important first. */
 export function todaysPlan(s: AppState): PlanItem[] {
   const profile = s.profile;
-  if (!profile) return [];
+  if (!profile || isPaused(s)) return [];
   const items: PlanItem[] = [];
   const used = new Set<string>();
   const add = (item: PlanItem) => {
@@ -151,7 +169,7 @@ export function todaysPlan(s: AppState): PlanItem[] {
 
   // 1. Revision that is due, most overdue first.
   touchedTopics(s)
-    .map((topic) => ({ topic, overdue: overdueDays(getProgress(s, topic)) }))
+    .map((topic) => ({ topic, overdue: overdueDays(getProgress(s, topic), Date.now(), s.pauses) }))
     .filter((t) => t.overdue > 0)
     .sort((a, b) => b.overdue - a.overdue)
     .slice(0, 2)

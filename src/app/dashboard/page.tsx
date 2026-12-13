@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { mastery, overdueDays, recommendedDifficulty, streak, todaysPlan, type PlanItem } from "../lib/coach";
-import { actions, getProgress, today, topicHref, useAppState, useHydrated } from "../lib/store";
+import { useAuth } from "../lib/auth";
+import { actions, getProgress, isPaused, pausedSince, today, topicHref, useAppState, useHydrated } from "../lib/store";
 
 export default function Dashboard() {
   const router = useRouter();
@@ -21,7 +22,9 @@ export default function Dashboard() {
   const note = state.coach?.day === today() ? state.coach.note : undefined;
 
   // Madhav writes one personal note per day, from the plan and the learner's memory.
-  const needsNote = hydrated && !!profile && !note && !noteFailed;
+  const { session } = useAuth();
+  const paused = isPaused(state);
+  const needsNote = hydrated && !!profile && !note && !noteFailed && !paused;
   useEffect(() => {
     if (!needsNote) return;
     let cancelled = false;
@@ -54,7 +57,8 @@ export default function Dashboard() {
   const allProgress = Object.values(state.progress);
   const solved = allProgress.reduce((n, p) => n + (p.problemsSolved?.length ?? 0), 0);
   const quizzes = allProgress.filter((p) => p.quizTotal);
-  const days = streak(state.activityDays);
+  const days = streak(state.activityDays, state.pauses);
+  const firstName = session?.user.name.split(" ")[0];
   const mastered = Object.keys(state.progress).filter((t) => mastery(getProgress(state, t)) >= 70).length;
   const journal = [...state.mistakes].reverse().slice(0, 8);
   const quizAvg = quizzes.length
@@ -69,14 +73,46 @@ export default function Dashboard() {
       <section className="rounded-2xl border border-zinc-800 bg-[radial-gradient(ellipse_at_top_left,rgba(251,191,36,0.12),transparent_60%)] p-6">
         <p className="mb-1 text-sm uppercase tracking-wider text-amber-300">{profile.learnerType}</p>
         <h1 className="mb-3 text-3xl font-bold">
-          {days > 1 ? `🔥 ${days}-day streak. Let's keep it going!` : "Welcome back! Ready for today's session?"}
+          {paused
+            ? `Welcome back${firstName ? `, ${firstName}` : ""}. Your journey is paused.`
+            : days > 1
+              ? `🔥 ${days}-day streak${firstName ? `, ${firstName}` : ""}. Let's keep it going!`
+              : `Welcome back${firstName ? `, ${firstName}` : ""}! Ready for today's session?`}
         </h1>
-        <CoachNoteView
-          note={note}
-          loading={needsNote}
-          fallback={profile.summary}
-          onRetry={noteFailed ? () => setNoteFailed(false) : undefined}
-        />
+        {paused ? (
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-sky-400/30 bg-sky-400/10 p-4">
+            <p className="flex-1 text-sky-100">
+              ⏸ Paused since {new Date(pausedSince(state)!).toLocaleDateString()}. Your streak and revision schedule are
+              frozen, so nothing has piled up. Resume whenever you&apos;re ready.
+            </p>
+            <button
+              onClick={() => actions.resume()}
+              className="rounded-lg bg-green-500 px-4 py-2 text-sm font-semibold text-black"
+            >
+              ▶ Resume journey
+            </button>
+          </div>
+        ) : (
+          <CoachNoteView
+            note={note}
+            loading={needsNote}
+            fallback={profile.summary}
+            onRetry={noteFailed ? () => setNoteFailed(false) : undefined}
+          />
+        )}
+
+        {!paused && state.last && (
+          <Link
+            href={state.last.href}
+            className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-700 bg-zinc-950/60 p-4 transition hover:border-amber-400/60"
+          >
+            <span>
+              <span className="block text-xs uppercase tracking-wide text-zinc-500">Pick up where you left off · {ago(state.last.at)}</span>
+              <span className="font-semibold">{state.last.label}</span>
+            </span>
+            <span className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-black">Continue →</span>
+          </Link>
+        )}
 
         <div className="mt-6 grid gap-3 sm:grid-cols-5">
           <Stat label="Streak" value={days ? `🔥 ${days} day${days > 1 ? "s" : ""}` : "Start today"} />
@@ -152,7 +188,7 @@ export default function Dashboard() {
                 <div className="min-w-0 flex-1">
                   <p className="flex flex-wrap items-center gap-2 font-semibold">
                     {item.topic}
-                    {overdueDays(p) > 0 && (
+                    {!paused && overdueDays(p, undefined, state.pauses) > 0 && (
                       <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-xs font-normal text-sky-300">Revision due</span>
                     )}
                   </p>
@@ -237,21 +273,27 @@ export default function Dashboard() {
         )}
       </section>
 
-      <div className="flex justify-end gap-4 text-sm">
-        <Link href="/" className="text-zinc-500 hover:text-white">
-          Retake assessment
-        </Link>
-        <button
-          onClick={() => {
-            if (confirm("Reset your profile and all progress?")) {
-              actions.reset();
-              router.push("/");
-            }
-          }}
-          className="text-zinc-500 hover:text-red-400"
-        >
-          Reset everything
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-zinc-800 p-5 text-sm">
+        <p className="text-zinc-400">
+          {session
+            ? "Your journey is saved to your account. Pause, retake the assessment or start over anytime."
+            : "Learning as a guest: progress is saved in this browser only."}
+        </p>
+        <div className="flex gap-2">
+          {!paused && (
+            <button onClick={() => actions.pause()} className="rounded-lg border border-zinc-700 px-4 py-2 hover:bg-zinc-800">
+              ⏸ Pause journey
+            </button>
+          )}
+          <Link href="/account" className="rounded-lg border border-zinc-700 px-4 py-2 hover:bg-zinc-800">
+            Manage my journey
+          </Link>
+          {!session && (
+            <Link href="/signup" className="rounded-lg bg-amber-400 px-4 py-2 font-semibold text-black">
+              Save progress: sign up
+            </Link>
+          )}
+        </div>
       </div>
     </main>
   );

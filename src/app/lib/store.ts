@@ -49,6 +49,10 @@ export type AppState = {
   /** Local dates (YYYY-MM-DD) with real learning activity, for streaks. */
   activityDays: string[];
   coach?: { day: string; note: CoachNote };
+  /** Where the learner was last, for "pick up where you left off". */
+  last?: { href: string; label: string; at: number };
+  /** Paused periods: streaks and revision clocks are frozen while paused. */
+  pauses: { from: number; to?: number }[];
 };
 
 const KEY = "dsa-ai-state-v1";
@@ -62,6 +66,7 @@ const EMPTY: AppState = {
   explore: { problem: "" },
   mistakes: [],
   activityDays: [],
+  pauses: [],
 };
 
 let state: AppState | null = null;
@@ -92,7 +97,8 @@ function update(fn: (s: AppState) => AppState) {
   listeners.forEach((l) => l());
 }
 
-function subscribe(listener: () => void) {
+/** For account sync: called after every local change. */
+export function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
@@ -206,6 +212,26 @@ export const actions = {
   reset() {
     update(() => EMPTY);
   },
+  /** Replace everything, e.g. with progress loaded from the learner's account. */
+  replace(next: Partial<AppState>) {
+    update(() => ({ ...EMPTY, ...next }));
+  },
+  /** Start over: wipe the journey (profile, progress, memory) but keep nothing else either. */
+  startOver() {
+    update(() => EMPTY);
+  },
+  setLast(href: string, label: string) {
+    const cur = load().last;
+    if (cur?.href === href && Date.now() - cur.at < 60_000) return; // avoid churn on re-renders
+    update((s) => ({ ...s, last: { href, label, at: Date.now() } }));
+  },
+  pause() {
+    if (isPaused(load())) return;
+    update((s) => ({ ...s, pauses: [...s.pauses, { from: Date.now() }] }));
+  },
+  resume() {
+    update((s) => ({ ...s, pauses: s.pauses.map((p) => (p.to ? p : { ...p, to: Date.now() })) }));
+  },
 };
 
 export function getProgress(s: AppState, topic: string): TopicProgress {
@@ -243,4 +269,12 @@ export function decodeTopic(raw: string | string[] | undefined): string {
   } catch {
     return s;
   }
+}
+
+export function isPaused(s: AppState): boolean {
+  return s.pauses.some((p) => !p.to);
+}
+
+export function pausedSince(s: AppState): number | undefined {
+  return s.pauses.find((p) => !p.to)?.from;
 }
