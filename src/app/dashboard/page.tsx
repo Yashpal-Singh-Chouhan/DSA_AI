@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { actions, getProgress, topicHref, useAppState, useHydrated } from "../lib/store";
+import { useEffect, useMemo, useState } from "react";
+import { api } from "../lib/api";
+import { mastery, overdueDays, recommendedDifficulty, streak, todaysPlan, type PlanItem } from "../lib/coach";
+import { actions, getProgress, today, topicHref, useAppState, useHydrated } from "../lib/store";
 
 export default function Dashboard() {
   const router = useRouter();
@@ -12,6 +14,25 @@ export default function Dashboard() {
   const { profile } = state;
   const [custom, setCustom] = useState("");
   const [showProfile, setShowProfile] = useState(false);
+  const [noteFailed, setNoteFailed] = useState(false);
+
+  const plan = useMemo(() => todaysPlan(state), [state]);
+  const planText = plan.map((p) => `${p.label}: ${p.why}`).join("\n");
+  const note = state.coach?.day === today() ? state.coach.note : undefined;
+
+  // Madhav writes one personal note per day, from the plan and the learner's memory.
+  const needsNote = hydrated && !!profile && !note && !noteFailed;
+  useEffect(() => {
+    if (!needsNote) return;
+    let cancelled = false;
+    api
+      .coach(profile, planText ? planText.split("\n") : [])
+      .then((n) => !cancelled && actions.setCoachNote(n))
+      .catch(() => !cancelled && setNoteFailed(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [needsNote, profile, planText]);
 
   if (!hydrated) return null;
 
@@ -33,6 +54,9 @@ export default function Dashboard() {
   const allProgress = Object.values(state.progress);
   const solved = allProgress.reduce((n, p) => n + (p.problemsSolved?.length ?? 0), 0);
   const quizzes = allProgress.filter((p) => p.quizTotal);
+  const days = streak(state.activityDays);
+  const mastered = Object.keys(state.progress).filter((t) => mastery(getProgress(state, t)) >= 70).length;
+  const journal = [...state.mistakes].reverse().slice(0, 8);
   const quizAvg = quizzes.length
     ? Math.round((quizzes.reduce((n, p) => n + (p.quizScore ?? 0) / (p.quizTotal ?? 1), 0) / quizzes.length) * 100)
     : null;
@@ -44,14 +68,22 @@ export default function Dashboard() {
     <main className="mx-auto w-full max-w-6xl space-y-8 p-6">
       <section className="rounded-2xl border border-zinc-800 bg-[radial-gradient(ellipse_at_top_left,rgba(251,191,36,0.12),transparent_60%)] p-6">
         <p className="mb-1 text-sm uppercase tracking-wider text-amber-300">{profile.learnerType}</p>
-        <h1 className="mb-3 text-3xl font-bold">Welcome back! Ready for today&apos;s session?</h1>
-        {profile.summary && <p className="max-w-3xl leading-7 text-zinc-300">{profile.summary}</p>}
+        <h1 className="mb-3 text-3xl font-bold">
+          {days > 1 ? `🔥 ${days}-day streak. Let's keep it going!` : "Welcome back! Ready for today's session?"}
+        </h1>
+        <CoachNoteView
+          note={note}
+          loading={needsNote}
+          fallback={profile.summary}
+          onRetry={noteFailed ? () => setNoteFailed(false) : undefined}
+        />
 
-        <div className="mt-6 grid gap-3 sm:grid-cols-4">
-          <Stat label="Topics completed" value={`${done} / ${roadmap.length}`} />
+        <div className="mt-6 grid gap-3 sm:grid-cols-5">
+          <Stat label="Streak" value={days ? `🔥 ${days} day${days > 1 ? "s" : ""}` : "Start today"} />
+          <Stat label="Lessons done" value={`${done} / ${roadmap.length}`} />
+          <Stat label="Topics mastered" value={String(mastered)} />
           <Stat label="Problems solved" value={String(solved)} />
           <Stat label="Avg quiz score" value={quizAvg === null ? "-" : `${quizAvg}%`} />
-          <Stat label="Level · Language" value={`${profile.level} · ${profile.language}`} />
         </div>
 
         <div className="mt-5 h-2 w-full rounded-full bg-zinc-800">
@@ -61,20 +93,22 @@ export default function Dashboard() {
           />
         </div>
 
-        {next && (
-          <div className="mt-6 flex flex-wrap items-center gap-3">
-            <Link
-              href={topicHref("learn", next.topic)}
-              className="rounded-xl bg-amber-400 px-5 py-3 font-semibold text-black hover:bg-amber-300"
-            >
-              Continue: {next.topic} →
-            </Link>
-            <button onClick={() => setShowProfile(!showProfile)} className="text-sm text-zinc-400 hover:text-white">
-              {showProfile ? "Hide" : "View"} my learning profile
-            </button>
-          </div>
-        )}
+        <button onClick={() => setShowProfile(!showProfile)} className="mt-5 text-sm text-zinc-400 hover:text-white">
+          {showProfile ? "Hide" : "View"} my learning profile · {profile.level} · {profile.language}
+        </button>
       </section>
+
+      {plan.length > 0 && (
+        <section>
+          <h2 className="mb-1 text-2xl font-bold">Today&apos;s plan</h2>
+          <p className="mb-4 text-sm text-zinc-400">Built from your progress: revision that&apos;s due, your weak spots, then new ground.</p>
+          <div className="grid gap-3 md:grid-cols-2">
+            {plan.map((item, i) => (
+              <PlanCard key={item.kind + item.topic} item={item} primary={i === 0} />
+            ))}
+          </div>
+        </section>
+      )}
 
       {(showProfile || !next) && (
         <section className="grid gap-4 md:grid-cols-2">
@@ -116,11 +150,18 @@ export default function Dashboard() {
                   {status === "done" ? "✓" : i + 1}
                 </span>
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold">{item.topic}</p>
+                  <p className="flex flex-wrap items-center gap-2 font-semibold">
+                    {item.topic}
+                    {overdueDays(p) > 0 && (
+                      <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-xs font-normal text-sky-300">Revision due</span>
+                    )}
+                  </p>
                   {item.reason && <p className="text-sm text-zinc-400">{item.reason}</p>}
+                  <MasteryBar value={mastery(p)} />
                   <p className="mt-1 text-xs text-zinc-500">
                     {p.quizTotal ? `Quiz ${p.quizScore}/${p.quizTotal} · ` : ""}
                     {p.problemsSolved.length} solved
+                    {p.lessonDone ? ` · next: ${recommendedDifficulty(p, profile.level)}` : ""}
                   </p>
                 </div>
                 <div className="flex gap-2">
@@ -136,6 +177,35 @@ export default function Dashboard() {
           })}
         </ol>
       </section>
+
+      {journal.length > 0 && (
+        <section className="rounded-2xl border border-purple-400/20 bg-purple-400/5 p-6">
+          <h2 className="mb-1 text-xl font-bold">🧠 Mistake journal</h2>
+          <p className="mb-4 text-sm text-zinc-400">
+            Madhav remembers these and brings them up in lessons, reviews and problems until they stop happening.
+          </p>
+          <ul className="space-y-2">
+            {journal.map((m, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-3 rounded-lg bg-zinc-900 px-4 py-2.5 text-sm">
+                <span className="rounded-full border border-zinc-700 px-2 py-0.5 text-xs text-zinc-400">{m.topic}</span>
+                <span className="min-w-0 flex-1 text-zinc-200">
+                  {m.text}
+                  {(m.count ?? 1) > 1 && (
+                    <span className="ml-2 rounded-full bg-red-500/15 px-2 py-0.5 text-xs text-red-300">×{m.count} recurring</span>
+                  )}
+                </span>
+                <span className="text-xs text-zinc-500">{ago(m.at)}</span>
+                <Link
+                  href={`${topicHref("practice", m.topic)}?focus=${encodeURIComponent(m.text)}`}
+                  className="rounded-lg border border-purple-400/40 px-3 py-1 text-xs text-purple-200 hover:bg-purple-400/10"
+                >
+                  Drill this
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6">
         <h2 className="mb-1 text-xl font-bold">Learn any topic</h2>
@@ -160,7 +230,7 @@ export default function Dashboard() {
             {extraTopics.map((t) => (
               <Link key={t} href={topicHref("learn", t)} className="rounded-full border border-zinc-700 px-3 py-1 text-sm hover:bg-zinc-800">
                 {getProgress(state, t).lessonDone ? "✓ " : ""}
-                {t}
+                {t} · {mastery(getProgress(state, t))}%
               </Link>
             ))}
           </div>
@@ -203,4 +273,95 @@ function Card({ title, text, color }: { title: string; text: string; color: stri
       <p className="leading-7 text-zinc-300">{text}</p>
     </div>
   );
+}
+
+const KIND: Record<PlanItem["kind"], { tag: string; cls: string }> = {
+  revise: { tag: "Revise", cls: "bg-sky-500/15 text-sky-300" },
+  drill: { tag: "Weakness drill", cls: "bg-purple-500/15 text-purple-300" },
+  practice: { tag: "Practice", cls: "bg-green-500/15 text-green-300" },
+  learn: { tag: "New lesson", cls: "bg-amber-400/15 text-amber-300" },
+};
+
+function PlanCard({ item, primary }: { item: PlanItem; primary: boolean }) {
+  const k = KIND[item.kind];
+  return (
+    <Link
+      href={item.href}
+      className={`group flex flex-col gap-2 rounded-xl border p-4 transition hover:-translate-y-0.5 ${
+        primary ? "border-amber-400/50 bg-amber-400/5" : "border-zinc-800 bg-zinc-900 hover:border-zinc-600"
+      }`}
+    >
+      <span className={`w-fit rounded-full px-2 py-0.5 text-xs ${k.cls}`}>{k.tag}</span>
+      <span className="font-semibold">{item.label}</span>
+      <span className="text-sm text-zinc-400">{item.why}</span>
+      <span className="mt-auto text-sm text-amber-300 group-hover:underline">Start →</span>
+    </Link>
+  );
+}
+
+function CoachNoteView({
+  note,
+  loading,
+  fallback,
+  onRetry,
+}: {
+  note?: { message: string; focus: string[]; patternInsight: string };
+  loading: boolean;
+  fallback: string;
+  onRetry?: () => void;
+}) {
+  if (note) {
+    return (
+      <div className="max-w-3xl space-y-3">
+        <p className="leading-7 text-zinc-200">{note.message}</p>
+        {note.focus.length > 0 && (
+          <ul className="flex flex-wrap gap-2">
+            {note.focus.map((f) => (
+              <li key={f} className="rounded-full border border-amber-400/30 bg-amber-400/10 px-3 py-1 text-sm text-amber-100">
+                {f}
+              </li>
+            ))}
+          </ul>
+        )}
+        {note.patternInsight && (
+          <p className="rounded-lg bg-purple-400/10 px-3 py-2 text-sm text-purple-200">🧠 {note.patternInsight}</p>
+        )}
+      </div>
+    );
+  }
+  if (loading) {
+    return (
+      <div className="max-w-3xl space-y-2">
+        <div className="h-4 w-full animate-pulse rounded bg-zinc-800" />
+        <div className="h-4 w-2/3 animate-pulse rounded bg-zinc-800" />
+      </div>
+    );
+  }
+  return (
+    <p className="max-w-3xl leading-7 text-zinc-300">
+      {fallback}
+      {onRetry && (
+        <button onClick={onRetry} className="ml-2 text-sm text-zinc-500 underline hover:text-white">
+          Get today&apos;s note from Madhav
+        </button>
+      )}
+    </p>
+  );
+}
+
+function MasteryBar({ value }: { value: number }) {
+  const color = value >= 70 ? "bg-green-400" : value >= 40 ? "bg-amber-400" : "bg-zinc-500";
+  return (
+    <div className="mt-2 flex max-w-xs items-center gap-2" title="Mastery: lesson 15%, quiz 25%, solved problems 60%">
+      <div className="h-1.5 flex-1 rounded-full bg-zinc-800">
+        <div className={`h-1.5 rounded-full ${color} transition-all`} style={{ width: `${value}%` }} />
+      </div>
+      <span className="w-9 text-right text-xs text-zinc-400">{value}%</span>
+    </div>
+  );
+}
+
+function ago(at: number): string {
+  const d = Math.floor((Date.now() - at) / 86_400_000);
+  return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`;
 }

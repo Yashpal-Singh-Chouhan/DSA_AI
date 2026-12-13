@@ -9,6 +9,7 @@ import { ErrorBox, Loading } from "../../components/NavBar";
 import Quiz from "../../components/Quiz";
 import Visualizer from "../../components/Visualizer";
 import { api } from "../../lib/api";
+import { mastery } from "../../lib/coach";
 import { actions, decodeTopic, getProgress, topicHref, useAppState, useHydrated } from "../../lib/store";
 
 export default function LearnPage() {
@@ -140,7 +141,15 @@ export default function LearnPage() {
               <Quiz
                 key={lesson.title}
                 questions={lesson.quiz}
-                onSubmit={(score, total) => actions.updateProgress(topic, { quizScore: score, quizTotal: total, lessonDone: true })}
+                onSubmit={(score, total, wrong) => {
+                  actions.updateProgress(topic, { quizScore: score, quizTotal: total, lessonDone: true });
+                  actions.addMistakes(
+                    topic,
+                    wrong.map((q) => `Quiz misconception: ${q.question.length > 110 ? q.question.slice(0, 107) + "…" : q.question}`),
+                    "quiz"
+                  );
+                  actions.logActivity();
+                }}
               />
             )}
 
@@ -151,10 +160,16 @@ export default function LearnPage() {
 
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 p-5">
               {progress.lessonDone ? (
-                <p className="text-green-400">✓ Lesson completed{progress.quizTotal ? ` · Quiz ${progress.quizScore}/${progress.quizTotal}` : ""}</p>
+                <p className="text-green-400">
+                  ✓ Lesson completed{progress.quizTotal ? ` · Quiz ${progress.quizScore}/${progress.quizTotal}` : ""} · Mastery{" "}
+                  {mastery(progress)}%
+                </p>
               ) : (
                 <button
-                  onClick={() => actions.updateProgress(topic, { lessonDone: true })}
+                  onClick={() => {
+                    actions.updateProgress(topic, { lessonDone: true });
+                    actions.logActivity();
+                  }}
                   className="rounded-lg border border-zinc-700 px-4 py-2 hover:bg-zinc-800"
                 >
                   Mark as complete

@@ -8,7 +8,8 @@ export default function Quiz({
   onSubmit,
 }: {
   questions: QuizQuestion[];
-  onSubmit: (score: number, total: number) => void;
+  /** wrong: the questions answered incorrectly, for Madhav's mistake journal. */
+  onSubmit: (score: number, total: number, wrong: QuizQuestion[]) => void;
 }) {
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [submitted, setSubmitted] = useState(false);
@@ -67,7 +68,7 @@ export default function Quiz({
             disabled={!allAnswered}
             onClick={() => {
               setSubmitted(true);
-              onSubmit(score, questions.length);
+              onSubmit(score, questions.length, questions.filter((q, i) => answers[i] !== q.answerIndex));
             }}
             className="rounded-lg bg-white px-5 py-2.5 font-semibold text-black disabled:opacity-40"
           >

@@ -2,8 +2,12 @@
 
 import { useSyncExternalStore } from "react";
 import type {
+  Attempt,
   ChatMessage,
+  CoachNote,
   LearningProfile,
+  Mistake,
+  TestOutcome,
   Lesson,
   Problem,
   ProblemVisual,
@@ -16,6 +20,7 @@ export type TopicProgress = {
   quizTotal?: number;
   problemsSolved: string[];
   problemsAttempted: number;
+  attempts?: Attempt[];
   lastVisited?: number;
 };
 
@@ -25,6 +30,11 @@ export type PracticeState = {
   hintsShown: number;
   review?: Review;
   visual?: ProblemVisual;
+  testResults?: TestOutcome[];
+  /** Last dashboard drill (?focus=) already used, so it isn't applied twice. */
+  focus?: string;
+  /** The weakness the current problem drills, if any. */
+  drill?: string;
 };
 
 export type AppState = {
@@ -34,6 +44,11 @@ export type AppState = {
   practice: Record<string, PracticeState>;
   chats: Record<string, ChatMessage[]>;
   explore: { problem: string; visual?: ProblemVisual };
+  /** Madhav's memory of real mistakes, newest last. */
+  mistakes: Mistake[];
+  /** Local dates (YYYY-MM-DD) with real learning activity, for streaks. */
+  activityDays: string[];
+  coach?: { day: string; note: CoachNote };
 };
 
 const KEY = "dsa-ai-state-v1";
@@ -45,6 +60,8 @@ const EMPTY: AppState = {
   practice: {},
   chats: {},
   explore: { problem: "" },
+  mistakes: [],
+  activityDays: [],
 };
 
 let state: AppState | null = null;
@@ -79,6 +96,13 @@ function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
+
+export function getState(): AppState {
+  return load();
+}
+
+export const today = (d = new Date()) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 export function useAppState(): AppState {
   return useSyncExternalStore(subscribe, load, () => EMPTY);
@@ -136,6 +160,42 @@ export const actions = {
         [topic]: { ...blankPractice, ...s.practice[topic], ...patch },
       },
     }));
+  },
+  /** Record a real learning action: counts toward the streak. */
+  logActivity() {
+    const d = today();
+    if (load().activityDays.includes(d)) return;
+    update((s) => ({ ...s, activityDays: [...s.activityDays, d].slice(-400) }));
+  },
+  recordAttempt(topic: string, attempt: Attempt) {
+    const cur = { ...blankProgress, ...load().progress[topic] };
+    actions.updateProgress(topic, {
+      attempts: [...(cur.attempts ?? []), attempt].slice(-50),
+      problemsAttempted: cur.problemsAttempted + 1,
+    });
+    if (attempt.verdict === "correct") actions.markSolved(topic, attempt.title);
+    actions.logActivity();
+  },
+  addMistakes(topic: string, texts: string[], source: Mistake["source"]) {
+    const clean = texts.map((t) => t.trim()).filter(Boolean);
+    if (!clean.length) return;
+    const at = Date.now();
+    const key = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+    update((s) => {
+      let mistakes = s.mistakes;
+      for (const text of new Set(clean)) {
+        // A repeat moves to the newest position and counts up, instead of a duplicate row.
+        const prev = mistakes.find((m) => m.topic === topic && key(m.text) === key(text));
+        mistakes = [
+          ...mistakes.filter((m) => m !== prev),
+          { topic, text, source, at, count: (prev?.count ?? 1) + (prev ? 1 : 0) },
+        ];
+      }
+      return { ...s, mistakes: mistakes.slice(-60) };
+    });
+  },
+  setCoachNote(note: CoachNote) {
+    update((s) => ({ ...s, coach: { day: today(), note } }));
   },
   setChat(key: string, messages: ChatMessage[]) {
     update((s) => ({ ...s, chats: { ...s.chats, [key]: messages } }));

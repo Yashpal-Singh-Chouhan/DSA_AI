@@ -56,6 +56,8 @@ export type Lesson = {
 
 export type Difficulty = "Easy" | "Medium" | "Hard";
 
+export type ProblemTest = { args: string; expected: string; isExample: boolean };
+
 export type Problem = {
   title: string;
   difficulty: Difficulty;
@@ -67,6 +69,19 @@ export type Problem = {
   language: string;
   hints: string[];
   pattern: string;
+  /** Present on problems generated since tests were introduced. */
+  functionName?: string;
+  params?: string[];
+  tests?: ProblemTest[];
+  /** True when example outputs were computed by actually running a reference solution. */
+  verified?: boolean;
+};
+
+export type TestOutcome = ProblemTest & {
+  status: "pass" | "fail" | "error" | "timeout" | "skipped";
+  actual?: string;
+  error?: string;
+  stdout?: string;
 };
 
 export type ProblemVisual = { intuition: string; visualization: Visualization };
@@ -76,9 +91,32 @@ export type Review = {
   score: number;
   summary: string;
   issues: string[];
+  mistakePatterns?: string[];
   timeComplexity: string;
   spaceComplexity: string;
   nextStep: string;
 };
 
 export type ChatMessage = { role: "user" | "assistant"; content: string };
+
+export type CoachNote = { message: string; focus: string[]; patternInsight: string };
+
+export type Attempt = {
+  title: string;
+  difficulty: Difficulty;
+  verdict: Review["verdict"];
+  score: number;
+  hints: number;
+  passed?: number;
+  total?: number;
+  at: number;
+};
+
+export type Mistake = {
+  topic: string;
+  text: string;
+  source: "quiz" | "review";
+  at: number;
+  /** How many times this exact mistake has happened (recurring mistakes matter most). */
+  count?: number;
+};

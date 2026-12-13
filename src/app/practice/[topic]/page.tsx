@@ -1,15 +1,17 @@
 "use client";
 
 import Link from "next/link";
-import { useParams } from "next/navigation";
-import { useState } from "react";
+import { useParams, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import Chat from "../../components/Chat";
 import Markdown from "../../components/Markdown";
 import { ErrorBox, Loading } from "../../components/NavBar";
 import Visualizer from "../../components/Visualizer";
 import { api, problemToText } from "../../lib/api";
-import { actions, decodeTopic, getProgress, topicHref, useAppState, useHydrated } from "../../lib/store";
-import type { Difficulty } from "../../types";
+import { mastery, recommendedDifficulty } from "../../lib/coach";
+import { runnableLanguage, runTests, testReport } from "../../lib/runner";
+import { actions, decodeTopic, getProgress, getState, topicHref, useAppState, useHydrated } from "../../lib/store";
+import type { Difficulty, Problem, TestOutcome } from "../../types";
 
 const DIFFICULTIES: Difficulty[] = ["Easy", "Medium", "Hard"];
 const diffColor: Record<Difficulty, string> = {
@@ -19,7 +21,18 @@ const diffColor: Record<Difficulty, string> = {
 };
 
 export default function PracticePage() {
+  return (
+    <Suspense fallback={null}>
+      <Practice />
+    </Suspense>
+  );
+}
+
+function Practice() {
   const topic = decodeTopic(useParams<{ topic: string }>().topic);
+  const search = useSearchParams();
+  const focusParam = search.get("focus") ?? undefined;
+  const diffParam = search.get("difficulty");
   const hydrated = useHydrated();
   const state = useAppState();
   const { profile } = state;
@@ -27,13 +40,25 @@ export default function PracticePage() {
   const { problem, review, visual } = practice;
   const progress = getProgress(state, topic);
 
-  const [difficulty, setDifficulty] = useState<Difficulty>(problem?.difficulty ?? "Easy");
-  const [busy, setBusy] = useState<"" | "problem" | "review" | "visual">("");
+  const suggested = recommendedDifficulty(progress, profile?.level);
+  // Derived, not initialised once: the store only has real data after hydration.
+  const [chosen, setDifficulty] = useState<Difficulty | null>(null);
+  const difficulty = chosen ?? DIFFICULTIES.find((d) => d === diffParam) ?? suggested;
+  const [busy, setBusy] = useState<"" | "problem" | "run" | "review" | "visual">("");
+  const [runProgress, setRunProgress] = useState(0);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+
+  const runLang = runnableLanguage(problem?.language);
+  const tests = problem?.tests ?? [];
+  const canRun = !!(runLang && problem?.functionName && tests.length);
+  // A drill from the dashboard (?focus=) takes effect when the next problem is generated.
+  const pendingFocus = focusParam && focusParam !== practice.focus ? focusParam : undefined;
 
   async function run<T>(kind: typeof busy, fn: () => Promise<T>) {
     setBusy(kind);
     setError("");
+    setNotice("");
     try {
       return await fn();
     } catch (e) {
@@ -43,21 +68,69 @@ export default function PracticePage() {
     }
   }
 
-  const newProblem = () =>
+  const newProblem = (focus = pendingFocus) =>
     run("problem", async () => {
       const seen = [...progress.problemsSolved, ...(problem ? [problem.title] : [])];
-      const p = await api.problem(profile, topic, difficulty, seen);
-      actions.setPractice(topic, { problem: p, code: p.starterCode, hintsShown: 0, review: undefined, visual: undefined });
+      const p = await api.problem(profile, topic, difficulty, seen, focus);
+      actions.setPractice(topic, {
+        problem: p,
+        code: p.starterCode,
+        hintsShown: 0,
+        review: undefined,
+        visual: undefined,
+        testResults: undefined,
+        focus: focus ?? practice.focus, // the dashboard drill is consumed once
+        drill: focus,
+      });
       actions.setChat(`practice:${topic}`, []);
     });
+
+  async function execute(p: Problem, which: "examples" | "all"): Promise<TestOutcome[] | null> {
+    if (!canRun || !runLang || !p.functionName) return null;
+    const subset = which === "all" ? tests : tests.filter((t) => t.isExample);
+    setRunProgress(0);
+    const results = await runTests(runLang, practice.code, p.functionName, subset, setRunProgress);
+    actions.setPractice(topic, { testResults: results });
+    return results;
+  }
+
+  const runExamples = () => problem && run("run", async () => void (await execute(problem, "examples")));
 
   const submit = () =>
     problem &&
     run("review", async () => {
-      const r = await api.review(profile, problemToText(problem), practice.code, problem.language);
+      let results: TestOutcome[] | null = null;
+      try {
+        results = await execute(problem, "all");
+      } catch (e) {
+        setNotice(`${e instanceof Error ? e.message : "Runner failed"} Madhav will review your code by reading it instead.`);
+      }
+      const passed = results?.filter((r) => r.status === "pass").length;
+      const r = await api.review({
+        profile,
+        topic,
+        problem: problemToText(problem),
+        code: practice.code,
+        language: problem.language,
+        hintsUsed: practice.hintsShown,
+        testsPassed: passed,
+        testsTotal: results?.length,
+        testReport: results ? testReport(results) : undefined,
+      });
       actions.setPractice(topic, { review: r });
-      actions.updateProgress(topic, { problemsAttempted: progress.problemsAttempted + 1 });
-      if (r.verdict === "correct") actions.markSolved(topic, problem.title);
+      actions.recordAttempt(topic, {
+        title: problem.title,
+        difficulty: problem.difficulty,
+        verdict: r.verdict,
+        score: r.score,
+        hints: practice.hintsShown,
+        passed,
+        total: results?.length,
+        at: Date.now(),
+      });
+      actions.addMistakes(topic, r.mistakePatterns ?? [], "review");
+      // Adapt: the next problem's difficulty follows the updated performance.
+      setDifficulty(recommendedDifficulty(getProgress(getState(), topic), profile?.level));
     });
 
   const showVisual = () =>
@@ -78,7 +151,7 @@ export default function PracticePage() {
           </Link>
           <h1 className="text-3xl font-bold">Practice: {topic}</h1>
           <p className="text-sm text-zinc-400">
-            {progress.problemsSolved.length} solved · {progress.problemsAttempted} submissions ·{" "}
+            Mastery {mastery(progress)}% · {progress.problemsSolved.length} solved · {progress.problemsAttempted} submissions ·{" "}
             <Link href={topicHref("learn", topic)} className="underline hover:text-white">
               revise the lesson
             </Link>
@@ -90,14 +163,16 @@ export default function PracticePage() {
               <button
                 key={d}
                 onClick={() => setDifficulty(d)}
+                title={d === suggested ? "Madhav suggests this level for you right now" : undefined}
                 className={`px-3 py-2 text-sm ${difficulty === d ? "bg-zinc-700" : "hover:bg-zinc-800"}`}
               >
                 {d}
+                {d === suggested && <span className="ml-1 text-amber-300">★</span>}
               </button>
             ))}
           </div>
           <button
-            onClick={newProblem}
+            onClick={() => newProblem()}
             disabled={!!busy}
             className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-black disabled:opacity-50"
           >
@@ -106,11 +181,23 @@ export default function PracticePage() {
         </div>
       </div>
 
+      {(pendingFocus || practice.drill) && (
+        <div className="mb-4 rounded-xl border border-purple-400/30 bg-purple-400/5 px-4 py-3 text-sm text-purple-200">
+          🎯 <b>Weakness drill:</b> {pendingFocus ?? practice.drill}
+          {pendingFocus && problem && (
+            <button onClick={() => newProblem(pendingFocus)} disabled={!!busy} className="ml-3 underline hover:text-white">
+              Get a drill problem
+            </button>
+          )}
+        </div>
+      )}
+
       {error && (
         <div className="mb-4">
           <ErrorBox message={error} />
         </div>
       )}
+      {notice && <p className="mb-4 rounded-lg bg-zinc-900 px-4 py-2 text-sm text-zinc-400">{notice}</p>}
 
       {busy === "problem" ? (
         <Loading title="Madhav is crafting a problem for you…" subtitle={`${difficulty} · ${topic} · ${profile?.language ?? "Python"}`} />
@@ -126,6 +213,14 @@ export default function PracticePage() {
                 <h2 className="text-2xl font-bold">{problem.title}</h2>
                 <span className={`rounded-full border px-2.5 py-0.5 text-xs ${diffColor[problem.difficulty]}`}>{problem.difficulty}</span>
                 <span className="rounded-full border border-zinc-700 px-2.5 py-0.5 text-xs text-zinc-400">{problem.pattern}</span>
+                {problem.verified && (
+                  <span
+                    title="Example outputs were computed by running a reference solution, not guessed"
+                    className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-xs text-sky-300"
+                  >
+                    ✓ Verified tests
+                  </span>
+                )}
                 {progress.problemsSolved.includes(problem.title) && <span className="text-xs text-green-400">✓ Solved</span>}
               </div>
               <p className="mb-4 italic text-zinc-400">{problem.story}</p>
@@ -224,16 +319,36 @@ export default function PracticePage() {
                 spellCheck={false}
                 className="block min-h-80 w-full resize-y bg-transparent p-4 font-mono text-sm leading-6 text-zinc-100 outline-none"
               />
-              <div className="flex justify-end border-t border-zinc-800 bg-zinc-900 px-4 py-3">
-                <button
-                  onClick={submit}
-                  disabled={!!busy || !practice.code.trim()}
-                  className="rounded-lg bg-green-500 px-5 py-2 font-semibold text-black disabled:opacity-50"
-                >
-                  {busy === "review" ? "Madhav is reviewing…" : "Submit for review"}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-zinc-800 bg-zinc-900 px-4 py-3">
+                <span className="text-xs text-zinc-500">
+                  {canRun
+                    ? `Runs in your browser · ${tests.filter((t) => t.isExample).length} examples + ${tests.filter((t) => !t.isExample).length} hidden tests`
+                    : runLang
+                      ? "Tests unavailable for this problem. Madhav will review by reading your code."
+                      : `${problem.language} is reviewed by Madhav. Live test runs support Python and JavaScript.`}
+                </span>
+                <div className="flex gap-2">
+                  {canRun && (
+                    <button
+                      onClick={runExamples}
+                      disabled={!!busy || !practice.code.trim()}
+                      className="rounded-lg border border-zinc-600 px-4 py-2 text-sm font-semibold hover:bg-zinc-800 disabled:opacity-50"
+                    >
+                      {busy === "run" ? `Running… ${runProgress}` : "▶ Run examples"}
+                    </button>
+                  )}
+                  <button
+                    onClick={submit}
+                    disabled={!!busy || !practice.code.trim()}
+                    className="rounded-lg bg-green-500 px-5 py-2 font-semibold text-black disabled:opacity-50"
+                  >
+                    {busy === "review" ? (runProgress < tests.length && canRun ? `Testing… ${runProgress}/${tests.length}` : "Madhav is reviewing…") : "Submit"}
+                  </button>
+                </div>
               </div>
             </section>
+
+            {practice.testResults && practice.testResults.length > 0 && <TestResults results={practice.testResults} />}
 
             {review && (
               <section
@@ -261,6 +376,11 @@ export default function PracticePage() {
                     ))}
                   </ul>
                 )}
+                {review.mistakePatterns && review.mistakePatterns.length > 0 && (
+                  <p className="mb-4 text-sm text-purple-200">
+                    🧠 Saved to your mistake journal: {review.mistakePatterns.join(" · ")}
+                  </p>
+                )}
                 <div className="mb-4 flex flex-wrap gap-2 font-mono text-sm">
                   <span className="rounded-full bg-zinc-800 px-3 py-1">Time: {review.timeComplexity}</span>
                   <span className="rounded-full bg-zinc-800 px-3 py-1">Space: {review.spaceComplexity}</span>
@@ -269,8 +389,8 @@ export default function PracticePage() {
                   <b className="text-amber-300">Next step:</b> {review.nextStep}
                 </p>
                 {review.verdict === "correct" && (
-                  <button onClick={newProblem} className="mt-4 rounded-lg bg-white px-4 py-2 font-semibold text-black">
-                    Next problem →
+                  <button onClick={() => newProblem()} className="mt-4 rounded-lg bg-white px-4 py-2 font-semibold text-black">
+                    Next problem ({difficulty}) →
                   </button>
                 )}
               </section>
@@ -282,12 +402,70 @@ export default function PracticePage() {
               chatKey={`practice:${topic}`}
               topic={topic}
               mode="practice"
-              context={`Problem:\n${problemToText(problem)}\n\nStudent's current code (${problem.language}):\n${practice.code}\n\nHints already revealed: ${practice.hintsShown}`}
+              context={`Problem:\n${problemToText(problem)}\n\nStudent's current code (${problem.language}):\n${practice.code}\n\nHints already revealed: ${practice.hintsShown}${practice.testResults ? `\n\nLatest test run:\n${testReport(practice.testResults)}` : ""}`}
               suggestions={["I'm stuck, give me a nudge", "Is my approach right?", "What edge cases should I test?", "Dry run my code on example 1"]}
             />
           </aside>
         </div>
       )}
     </main>
+  );
+}
+
+const STATUS: Record<TestOutcome["status"], { icon: string; cls: string; label: string }> = {
+  pass: { icon: "✓", cls: "text-green-300", label: "Passed" },
+  fail: { icon: "✗", cls: "text-red-300", label: "Wrong answer" },
+  error: { icon: "!", cls: "text-red-300", label: "Runtime error" },
+  timeout: { icon: "⏱", cls: "text-amber-300", label: "Time limit" },
+  skipped: { icon: "·", cls: "text-zinc-500", label: "Not run" },
+};
+
+function TestResults({ results }: { results: TestOutcome[] }) {
+  const passed = results.filter((r) => r.status === "pass").length;
+  const all = passed === results.length;
+  let hidden = 0;
+  return (
+    <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-5">
+      <div className="mb-3 flex items-center justify-between">
+        <h3 className="font-semibold">Test results</h3>
+        <span className={`font-mono text-sm ${all ? "text-green-300" : "text-red-300"}`}>
+          {passed}/{results.length} passed
+        </span>
+      </div>
+      <ul className="space-y-2">
+        {results.map((r, i) => {
+          const st = STATUS[r.status];
+          const name = r.isExample ? `Example ${i + 1}` : `Hidden test ${++hidden}`;
+          const open = r.status !== "pass" && r.status !== "skipped";
+          return (
+            <li key={i} className="rounded-lg bg-zinc-950 p-3 font-mono text-xs">
+              <p className={st.cls}>
+                {st.icon} {name}: {st.label}
+              </p>
+              {(open || r.isExample) && (
+                <div className="mt-2 space-y-0.5 text-zinc-300">
+                  <p>
+                    <span className="text-zinc-500">input    </span>
+                    {r.args}
+                  </p>
+                  <p>
+                    <span className="text-zinc-500">expected </span>
+                    {r.expected}
+                  </p>
+                  {r.actual !== undefined && (
+                    <p>
+                      <span className="text-zinc-500">got      </span>
+                      <span className={r.status === "pass" ? "" : "text-red-300"}>{r.actual}</span>
+                    </p>
+                  )}
+                  {r.error && <p className="whitespace-pre-wrap text-red-300">{r.error}</p>}
+                  {r.stdout && <p className="whitespace-pre-wrap text-zinc-500">stdout: {r.stdout}</p>}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
   );
 }
