@@ -12,7 +12,7 @@ const links = [
 
 export default function NavBar() {
   const path = usePathname();
-  if (path === "/" || path === "/login" || path === "/signup") return null;
+  if (["/", "/login", "/signup", "/forgot-password", "/reset-password"].includes(path)) return null;
   return (
     <header className="sticky top-0 z-20 border-b border-zinc-800 bg-black/80 backdrop-blur">
       <nav className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">

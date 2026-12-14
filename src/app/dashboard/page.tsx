@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import Pagination, { usePagination } from "../components/Pagination";
 import { api } from "../lib/api";
 import { mastery, overdueDays, recommendedDifficulty, streak, todaysPlan, type PlanItem } from "../lib/coach";
 import { useAuth } from "../lib/auth";
+import type { Mistake } from "../types";
 import { actions, getProgress, isPaused, pausedSince, today, topicHref, useAppState, useHydrated } from "../lib/store";
 
 export default function Dashboard() {
@@ -60,7 +62,6 @@ export default function Dashboard() {
   const days = streak(state.activityDays, state.pauses);
   const firstName = session?.user.name.split(" ")[0];
   const mastered = Object.keys(state.progress).filter((t) => mastery(getProgress(state, t)) >= 70).length;
-  const journal = [...state.mistakes].reverse().slice(0, 8);
   const quizAvg = quizzes.length
     ? Math.round((quizzes.reduce((n, p) => n + (p.quizScore ?? 0) / (p.quizTotal ?? 1), 0) / quizzes.length) * 100)
     : null;
@@ -214,34 +215,7 @@ export default function Dashboard() {
         </ol>
       </section>
 
-      {journal.length > 0 && (
-        <section className="rounded-2xl border border-purple-400/20 bg-purple-400/5 p-6">
-          <h2 className="mb-1 text-xl font-bold">🧠 Mistake journal</h2>
-          <p className="mb-4 text-sm text-zinc-400">
-            Madhav remembers these and brings them up in lessons, reviews and problems until they stop happening.
-          </p>
-          <ul className="space-y-2">
-            {journal.map((m, i) => (
-              <li key={i} className="flex flex-wrap items-center gap-3 rounded-lg bg-zinc-900 px-4 py-2.5 text-sm">
-                <span className="rounded-full border border-zinc-700 px-2 py-0.5 text-xs text-zinc-400">{m.topic}</span>
-                <span className="min-w-0 flex-1 text-zinc-200">
-                  {m.text}
-                  {(m.count ?? 1) > 1 && (
-                    <span className="ml-2 rounded-full bg-red-500/15 px-2 py-0.5 text-xs text-red-300">×{m.count} recurring</span>
-                  )}
-                </span>
-                <span className="text-xs text-zinc-500">{ago(m.at)}</span>
-                <Link
-                  href={`${topicHref("practice", m.topic)}?focus=${encodeURIComponent(m.text)}`}
-                  className="rounded-lg border border-purple-400/40 px-3 py-1 text-xs text-purple-200 hover:bg-purple-400/10"
-                >
-                  Drill this
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {state.mistakes.length > 0 && <MistakeJournal mistakes={state.mistakes} />}
 
       <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6">
         <h2 className="mb-1 text-xl font-bold">Learn any topic</h2>
@@ -406,4 +380,64 @@ function MasteryBar({ value }: { value: number }) {
 function ago(at: number): string {
   const d = Math.floor((Date.now() - at) / 86_400_000);
   return d <= 0 ? "today" : d === 1 ? "yesterday" : `${d} days ago`;
+}
+
+function MistakeJournal({ mistakes }: { mistakes: Mistake[] }) {
+  const [topic, setTopic] = useState("all");
+  const topics = [...new Set(mistakes.map((m) => m.topic))].sort();
+  // Recurring mistakes first, then newest.
+  const list = mistakes
+    .filter((m) => topic === "all" || m.topic === topic)
+    .sort((a, b) => (b.count ?? 1) - (a.count ?? 1) || b.at - a.at);
+  const pager = usePagination(list, 5);
+
+  return (
+    <section className="rounded-2xl border border-purple-400/20 bg-purple-400/5 p-6">
+      <div className="mb-1 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-xl font-bold">🧠 Mistake journal</h2>
+        {topics.length > 1 && (
+          <select
+            value={topic}
+            onChange={(e) => {
+              setTopic(e.target.value);
+              pager.setPage(1);
+            }}
+            aria-label="Filter mistakes by topic"
+            className="rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-sm"
+          >
+            <option value="all">All topics ({mistakes.length})</option>
+            {topics.map((t) => (
+              <option key={t} value={t}>
+                {t} ({mistakes.filter((m) => m.topic === t).length})
+              </option>
+            ))}
+          </select>
+        )}
+      </div>
+      <p className="mb-4 text-sm text-zinc-400">
+        Madhav remembers these and brings them up in lessons, reviews and problems until they stop happening.
+      </p>
+      <ul className="space-y-2">
+        {pager.pageItems.map((m) => (
+          <li key={`${m.topic}|${m.text}|${m.at}`} className="flex flex-wrap items-center gap-3 rounded-lg bg-zinc-900 px-4 py-2.5 text-sm">
+            <span className="rounded-full border border-zinc-700 px-2 py-0.5 text-xs text-zinc-400">{m.topic}</span>
+            <span className="min-w-0 flex-1 text-zinc-200">
+              {m.text}
+              {(m.count ?? 1) > 1 && (
+                <span className="ml-2 rounded-full bg-red-500/15 px-2 py-0.5 text-xs text-red-300">×{m.count} recurring</span>
+              )}
+            </span>
+            <span className="text-xs text-zinc-500">{ago(m.at)}</span>
+            <Link
+              href={`${topicHref("practice", m.topic)}?focus=${encodeURIComponent(m.text)}`}
+              className="rounded-lg border border-purple-400/40 px-3 py-1 text-xs text-purple-200 hover:bg-purple-400/10"
+            >
+              Drill this
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <Pagination {...pager} onChange={pager.setPage} label="mistakes" />
+    </section>
+  );
 }

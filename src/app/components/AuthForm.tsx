@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { accounts, useAuth } from "../lib/auth";
+import { accounts, toSession, useAuth } from "../lib/auth";
 import { getState, useHydrated } from "../lib/store";
 import { connectAccount, hasLocalJourney, localOwnerIsGuest } from "../lib/sync";
+import RecoveryCode from "./RecoveryCode";
 
 export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const router = useRouter();
@@ -16,6 +17,7 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [recoveryCode, setRecoveryCode] = useState("");
 
   const isSignup = mode === "signup";
   const guestProgress = hydrated && hasLocalJourney() && localOwnerIsGuest();
@@ -25,8 +27,14 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
     setBusy(true);
     setError("");
     try {
-      const s = isSignup ? await accounts.signup(name.trim(), email.trim(), password) : await accounts.login(email.trim(), password);
-      await connectAccount(s);
+      if (isSignup) {
+        const res = await accounts.signup(name.trim(), email.trim(), password);
+        await connectAccount(toSession(res));
+        setRecoveryCode(res.recoveryCode); // shown once, before moving on
+        setBusy(false);
+        return;
+      }
+      await connectAccount(toSession(await accounts.login(email.trim(), password)));
       router.push(getState().profile ? "/dashboard" : "/?start=1");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
@@ -54,7 +62,13 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
             : "Log in to pick up your journey exactly where you left off."}
         </p>
 
-        {session ? (
+        {recoveryCode ? (
+          <RecoveryCode
+            code={recoveryCode}
+            doneLabel={getState().profile ? "Continue my journey →" : "Start my journey →"}
+            onDone={() => router.push(getState().profile ? "/dashboard" : "/?start=1")}
+          />
+        ) : session ? (
           <div className="space-y-4">
             <p className="text-zinc-300">
               You&apos;re logged in as <b>{session.user.name}</b> ({session.user.email}).
@@ -81,7 +95,14 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
               <input className={input} type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="email" />
             </label>
             <label className="block">
-              <span className="mb-1 block text-sm text-zinc-400">Password</span>
+              <span className="mb-1 flex items-center justify-between text-sm text-zinc-400">
+                Password
+                {!isSignup && (
+                  <Link href="/forgot-password" className="text-amber-300 hover:underline">
+                    Forgot password?
+                  </Link>
+                )}
+              </span>
               <input
                 className={input}
                 type="password"
@@ -113,7 +134,7 @@ export default function AuthForm({ mode }: { mode: "login" | "signup" }) {
           </form>
         )}
 
-        {!session && accountsEnabled !== false && (
+        {!session && !recoveryCode && accountsEnabled !== false && (
           <p className="mt-6 text-center text-sm text-zinc-400">
             {isSignup ? "Already have an account? " : "New here? "}
             <Link href={isSignup ? "/login" : "/signup"} className="font-semibold text-amber-300 hover:underline">

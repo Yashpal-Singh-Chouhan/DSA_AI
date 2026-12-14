@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import PracticeHistory from "../components/PracticeHistory";
+import RecoveryCode from "../components/RecoveryCode";
 import { mastery, streak } from "../lib/coach";
-import { useAuth } from "../lib/auth";
+import { accounts, useAuth } from "../lib/auth";
 import { actions, getProgress, isPaused, pausedSince, useAppState, useHydrated } from "../lib/store";
 import { deleteAccount, logout, useSyncStatus } from "../lib/sync";
 
@@ -28,8 +30,26 @@ export default function AccountPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [codeOpen, setCodeOpen] = useState(false);
+  const [codePassword, setCodePassword] = useState("");
+  const [codeError, setCodeError] = useState("");
+  const [newCode, setNewCode] = useState("");
 
   if (!hydrated) return null;
+
+  async function regenerateCode(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setCodeError("");
+    try {
+      setNewCode((await accounts.newRecoveryCode(codePassword)).recoveryCode);
+      setCodePassword("");
+    } catch (err) {
+      setCodeError(err instanceof Error ? err.message : "Couldn't create a new code");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   const { profile } = state;
   const paused = isPaused(state);
@@ -209,6 +229,51 @@ export default function AccountPage() {
           </div>
         )}
       </section>
+
+      <PracticeHistory progress={state.progress} />
+
+      {session && (
+        <section className={card}>
+          <h2 className="mb-1 text-xl font-bold">🔑 Recovery code</h2>
+          <p className="mb-4 text-sm text-zinc-400">
+            Lets you reset your password on the &quot;Forgot password?&quot; page. Lost it? Make a new one: the old code
+            stops working.
+          </p>
+          {newCode ? (
+            <RecoveryCode
+              code={newCode}
+              doneLabel="Done"
+              onDone={() => {
+                setNewCode("");
+                setCodeOpen(false);
+              }}
+            />
+          ) : !codeOpen ? (
+            <button onClick={() => setCodeOpen(true)} className={btn}>
+              Create a new recovery code
+            </button>
+          ) : (
+            <form onSubmit={regenerateCode} className="flex flex-wrap gap-2">
+              <input
+                type="password"
+                value={codePassword}
+                onChange={(e) => setCodePassword(e.target.value)}
+                required
+                autoComplete="current-password"
+                placeholder="Confirm your password"
+                className="min-w-56 flex-1 rounded-lg border border-zinc-700 bg-zinc-950 px-4 py-2 outline-none focus:border-amber-400"
+              />
+              <button type="button" onClick={() => setCodeOpen(false)} className={btn}>
+                Cancel
+              </button>
+              <button disabled={busy || !codePassword} className="rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-black disabled:opacity-50">
+                Create code
+              </button>
+              {codeError && <p className="w-full text-sm text-red-300">{codeError}</p>}
+            </form>
+          )}
+        </section>
+      )}
 
       {/* Danger zone */}
       {session && (

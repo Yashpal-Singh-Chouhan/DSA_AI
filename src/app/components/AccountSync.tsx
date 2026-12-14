@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect } from "react";
-import { accounts, setAccountsEnabled, useAuth } from "../lib/auth";
+import { accounts, setServerConfig, useAuth } from "../lib/auth";
 import { resumeSession, useSyncStatus } from "../lib/sync";
 
 /** Mounted once in the layout: checks the server's account support and restores the session. */
@@ -10,8 +10,8 @@ export default function AccountSync() {
   useEffect(() => {
     accounts
       .config()
-      .then((c) => setAccountsEnabled(c.accountsEnabled))
-      .catch(() => setAccountsEnabled(false));
+      .then((c) => setServerConfig(c))
+      .catch(() => setServerConfig({ accountsEnabled: false }));
     void resumeSession();
   }, []);
   return null;

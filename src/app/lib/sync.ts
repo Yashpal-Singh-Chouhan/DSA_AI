@@ -167,12 +167,13 @@ export async function resumeSession(): Promise<void> {
   const session = getSession();
   if (!session) return;
   try {
-    const { user } = await accounts.me();
-    setSession({ ...session, user });
+    const { user } = await accounts.me(); // refreshes the access token if it expired while away
+    const current = getSession();
+    if (current) setSession({ ...current, user });
     const owner = ls.get(OWNER);
     if (owner && owner !== user.id) {
       // Local copy isn't this user's (shouldn't happen, but never mix journeys).
-      return void (await connectAccount({ ...session, user }));
+      return void (await connectAccount({ ...(getSession() ?? session), user }));
     }
     ls.set(OWNER, user.id);
     startAutoSync();
@@ -195,9 +196,10 @@ export async function resumeSession(): Promise<void> {
 
 /** Save, end the session on the server, and clear this device so the next person starts fresh. */
 export async function logout() {
+  const session = getSession();
   try {
     await flush();
-    await accounts.logout();
+    if (session) await accounts.logout(session.refreshToken); // ends this device's refresh token
   } catch {}
   stopAutoSync();
   setSession(null);
